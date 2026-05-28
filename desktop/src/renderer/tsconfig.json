@@ -1,6 +1,6 @@
 {
   "extends": "@electron-toolkit/tsconfig/tsconfig.web.json",
-  "include": ["src/**/*", "remote-peer/**/*", "../shared/**/*"],
+  "include": ["src/**/*", "../shared/**/*"],
   "compilerOptions": {
     "composite": true,
     "baseUrl": ".",

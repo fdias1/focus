@@ -19,7 +19,7 @@ function sanitizeWatchAreas(raw: unknown): WatchArea[] {
 }
 
 type NumericKey = 'inactivityThreshold' | 'snapshotInterval' | 'changeSensitivity' | 'alarmInterval'
-type BooleanKey = 'localNotifications' | 'remoteNotifications' | 'telegramScreenshots' | 'airplaneMode' | 'remoteControl'
+type BooleanKey = 'localNotifications' | 'remoteNotifications' | 'telegramScreenshots' | 'airplaneMode'
 
 const NUMERIC_DEFAULTS: Record<NumericKey, number> = {
   inactivityThreshold: 30,
@@ -39,8 +39,7 @@ const BOOLEAN_DEFAULTS: Record<BooleanKey, boolean> = {
   localNotifications: true,
   remoteNotifications: false,
   telegramScreenshots: false,
-  airplaneMode: false,
-  remoteControl: false
+  airplaneMode: false
 }
 
 const NUMERIC_KEYS: NumericKey[] = [
@@ -53,8 +52,7 @@ const BOOLEAN_KEYS: BooleanKey[] = [
   'localNotifications',
   'remoteNotifications',
   'telegramScreenshots',
-  'airplaneMode',
-  'remoteControl'
+  'airplaneMode'
 ]
 
 interface StoreSchema extends Record<NumericKey, number>, Record<BooleanKey, boolean> {
@@ -89,8 +87,7 @@ export class ConfigStore {
       localNotifications: this.store.get('localNotifications'),
       remoteNotifications: this.store.get('remoteNotifications'),
       telegramScreenshots: this.store.get('telegramScreenshots'),
-      airplaneMode: this.store.get('airplaneMode'),
-      remoteControl: this.store.get('remoteControl')
+      airplaneMode: this.store.get('airplaneMode')
     }
   }
 
