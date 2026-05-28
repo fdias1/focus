@@ -2,7 +2,7 @@ import { EventEmitter } from 'events'
 import { ConfigStore } from './ConfigStore'
 import { SERVER_URL } from './constants'
 
-const POLL_INTERVAL_MS = 5_000
+const POLL_INTERVAL_MS = 30_000
 
 /**
  * Polls the server for pending commands targeted at this desktop. Commands

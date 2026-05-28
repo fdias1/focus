@@ -9,8 +9,8 @@ import {
 import { and, eq, gt, inArray } from 'drizzle-orm'
 import { escapeMarkdownV2 } from './telegram'
 
-const MONITOR_CONFIRM_TIMEOUT_MS = 25_000
-const MONITOR_CONFIRM_POLL_MS = 1_000
+const MONITOR_CONFIRM_TIMEOUT_MS = 9_000
+const MONITOR_CONFIRM_POLL_MS = 3_000
 
 function fmtId(id: string): string {
   return id.slice(0, 8)
