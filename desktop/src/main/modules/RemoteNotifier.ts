@@ -10,14 +10,14 @@ export class RemoteNotifier {
 
   /**
    * Notify paired Telegram chats that a screen change was detected. When
-   * `pngBuffer` is provided, the server forwards it as an attached photo.
+   * `image` is provided, the server forwards it as an attached photo.
    */
-  notify(pngBuffer?: Buffer): void {
+  notify(image?: Buffer): void {
     const { desktopId, apiKey } = this.config.getServerCredentials()
     if (!desktopId || !apiKey) return
 
     const body: Record<string, unknown> = { desktopId, apiKey }
-    if (pngBuffer) body.imageBase64 = pngBuffer.toString('base64')
+    if (image) body.imageBase64 = image.toString('base64')
 
     fetch(`${SERVER_URL}/api/notify`, {
       method: 'POST',

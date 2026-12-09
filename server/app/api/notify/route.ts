@@ -22,6 +22,9 @@ export async function POST(req: Request) {
     ? Buffer.from(parsed.data.imageBase64, 'base64')
     : null
 
+  // Desktop sends annotated JPEGs; older builds sent PNGs.
+  const photoMime = photo && photo[0] === 0xff && photo[1] === 0xd8 ? 'image/jpeg' : 'image/png'
+
   const tgPaired = await db
     .select({ chatId: telegramPairings.chatId, nickname: telegramPairings.nickname })
     .from(telegramPairings)
@@ -38,7 +41,7 @@ export async function POST(req: Request) {
       const label = p.nickname ? `"${p.nickname}"` : desktopLabel
       const text = `🔔 *Focus* \\— change detected on ${escapeMarkdownV2(label)}`
       const res = photo
-        ? await sendTelegramPhoto(p.chatId, photo, text)
+        ? await sendTelegramPhoto(p.chatId, photo, text, { mime: photoMime })
         : await sendTelegramMessage(p.chatId, text)
       if (
         res.statusCode === 403 ||
