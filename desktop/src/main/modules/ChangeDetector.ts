@@ -9,6 +9,7 @@ export interface ChunkGrid {
   cols: number        // Math.ceil(frameWidth  / CHUNK_PX)
   rows: number        // Math.ceil(frameHeight / CHUNK_PX)
   active: Uint8Array  // length = cols * rows; 1 = has changed pixels, 0 = unchanged
+  chunkPx: number
 }
 
 export interface ChangeResult {
@@ -111,6 +112,6 @@ export function hasSignificantChange(
   const changed = (changedChunks / relevantChunks) * 100 >= sensitivityPct
   return {
     changed,
-    grid: changed ? { cols, rows, active } : null
+    grid: changed ? { cols, rows, active, chunkPx: CHUNK_PX } : null
   }
 }

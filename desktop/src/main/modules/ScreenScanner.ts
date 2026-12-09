@@ -1,5 +1,7 @@
 import { EventEmitter } from 'events'
-import { desktopCapturer, screen, systemPreferences, shell, Display, NativeImage } from 'electron'
+import { desktopCapturer, screen, systemPreferences, shell, nativeImage, Display, NativeImage } from 'electron'
+import { Region } from '../../shared/ipc-types'
+import { annotateBitmap } from './FrameAnnotator'
 
 export interface Frame {
   data: Buffer
@@ -31,6 +33,27 @@ export async function requestScreenPermission(): Promise<'granted' | 'denied' | 
     await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } })
   } catch { /* ignore */ }
   return getScreenPermissionStatus()
+}
+
+const SCREENSHOT_MAX_WIDTH = 1600
+const SCREENSHOT_JPEG_QUALITY = 70
+
+// Downscales first so the annotation cost is bounded, the border keeps its
+// thickness in the image the phone displays, and the upload stays well under
+// Vercel's 4.5 MB body limit.
+export function encodeAnnotatedJpeg(frame: Frame, boxes: Region[]): Buffer {
+  const outW = Math.min(SCREENSHOT_MAX_WIDTH, frame.width)
+  const scale = outW / frame.width
+  const resized = outW === frame.width ? frame.image : frame.image.resize({ width: outW, quality: 'good' })
+  const { width, height } = resized.getSize()
+  const scaled = boxes.map((b) => ({
+    x: Math.round(b.x * scale),
+    y: Math.round(b.y * scale),
+    width: Math.round(b.width * scale),
+    height: Math.round(b.height * scale)
+  }))
+  const bitmap = annotateBitmap(resized.getBitmap(), width, height, scaled)
+  return nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(SCREENSHOT_JPEG_QUALITY)
 }
 
 export class ScreenScanner extends EventEmitter {

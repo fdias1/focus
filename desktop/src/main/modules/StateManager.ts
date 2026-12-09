@@ -1,11 +1,12 @@
 import { EventEmitter } from 'events'
 import { screen } from 'electron'
-import { AppConfig, AppState } from '../../shared/ipc-types'
+import { AppConfig, AppState, Region } from '../../shared/ipc-types'
 import { ConfigStore } from './ConfigStore'
 import { WakeLockManager } from './WakeLockManager'
 import { InactivityDetector } from './InactivityDetector'
-import { ScreenScanner, Frame, getScreenPermissionStatus } from './ScreenScanner'
-import { hasSignificantChange, getTrayExclusionRegion } from './ChangeDetector'
+import { ScreenScanner, Frame, getScreenPermissionStatus, encodeAnnotatedJpeg } from './ScreenScanner'
+import { hasSignificantChange, getTrayExclusionRegion, ChunkGrid } from './ChangeDetector'
+import { clusterBoxes, hasUncoveredBox } from './BoxClusterer'
 import { AlarmManager } from './AlarmManager'
 import { OverlayManager } from './OverlayManager'
 import { RemoteNotifier } from './RemoteNotifier'
@@ -17,10 +18,11 @@ export class StateManager extends EventEmitter {
   private _current: AppState = 'off'
   // One previous frame per display — keyed by Display.id
   private prevFrames = new Map<number, Frame>()
-  // Per-display tracking for "new bounty box" notifications while in ALARM.
-  // Stores the union of all chunk-masks already covered by a remote notification,
-  // and the timestamp of the most recent remote notification on that display.
-  private lastNotifiedActive = new Map<number, Uint8Array>()
+  // Per-display union of every changed chunk since the alarm started, so frames
+  // grow and merge instead of flickering between snapshots.
+  private accumulated = new Map<number, ChunkGrid>()
+  // Boxes already shown in a remote notification, and when it was sent.
+  private lastNotifiedBoxes = new Map<number, Region[]>()
   private lastRemoteNotifyAt = new Map<number, number>()
 
   private readonly wake = new WakeLockManager()
@@ -72,7 +74,8 @@ export class StateManager extends EventEmitter {
     this.alarm.reset()
     this.overlay.hideAll()
     this.prevFrames.clear()
-    this.lastNotifiedActive.clear()
+    this.accumulated.clear()
+    this.lastNotifiedBoxes.clear()
     this.lastRemoteNotifyAt.clear()
     this.transition('off')
   }
@@ -187,7 +190,8 @@ export class StateManager extends EventEmitter {
     this.alarm.reset()
     this.overlay.hideAll()
     this.prevFrames.clear()
-    this.lastNotifiedActive.clear()
+    this.accumulated.clear()
+    this.lastNotifiedBoxes.clear()
     this.lastRemoteNotifyAt.clear()
     this.transition('active')
     if (wasAlarming && this.config.get().remoteNotifications) {
@@ -228,17 +232,16 @@ export class StateManager extends EventEmitter {
         displayWatchAreas
       )
 
-      if (result.changed) {
-        if (result.grid) this.overlay.update(result.grid, frame.display)
+      if (result.changed && result.grid) {
+        const boxes = this.accumulateBoxes(frame, result.grid)
+        this.overlay.update(boxes, frame.display, frame.width, frame.height)
 
         if (this._current !== 'alarm') {
           // First change → trigger alarm and send the initial notification.
           if (cfg.remoteNotifications) {
-            const png = cfg.telegramScreenshots ? frame.image.toPNG() : undefined
-            this.remote.notify(png)
-            if (result.grid) {
-              this.lastNotifiedActive.set(frame.display.id, new Uint8Array(result.grid.active))
-            }
+            const image = cfg.telegramScreenshots ? encodeAnnotatedJpeg(frame, boxes) : undefined
+            this.remote.notify(image)
+            this.lastNotifiedBoxes.set(frame.display.id, boxes)
             this.lastRemoteNotifyAt.set(frame.display.id, Date.now())
           }
           this.alarm.trigger(cfg.alarmInterval)
@@ -252,15 +255,14 @@ export class StateManager extends EventEmitter {
         } else if (
           cfg.remoteNotifications &&
           cfg.telegramScreenshots &&
-          result.grid &&
-          this.hasNewBountyBox(frame.display.id, result.grid.active) &&
+          hasUncoveredBox(boxes, this.lastNotifiedBoxes.get(frame.display.id) ?? []) &&
           this.canNotifyRemote(frame.display.id, cfg.alarmInterval)
         ) {
-          // Already in ALARM: only re-notify when a new region appeared AND we're
+          // Already in ALARM: only re-notify when a box appeared or grew AND we're
           // outside the alarm-interval window. Rate-limited to avoid spamming
           // Telegram on rapidly-changing screens.
-          this.remote.notify(frame.image.toPNG())
-          this.unionNotifiedActive(frame.display.id, result.grid.active)
+          this.remote.notify(encodeAnnotatedJpeg(frame, boxes))
+          this.lastNotifiedBoxes.set(frame.display.id, boxes)
           this.lastRemoteNotifyAt.set(frame.display.id, Date.now())
         }
       }
@@ -269,24 +271,18 @@ export class StateManager extends EventEmitter {
     this.prevFrames.set(frame.display.id, frame)
   }
 
-  private hasNewBountyBox(displayId: number, active: Uint8Array): boolean {
-    const prev = this.lastNotifiedActive.get(displayId)
-    if (!prev || prev.length !== active.length) return true
-    for (let i = 0; i < active.length; i++) {
-      if (active[i] && !prev[i]) return true
+  private accumulateBoxes(frame: Frame, grid: ChunkGrid): Region[] {
+    const id = frame.display.id
+    let acc = this.accumulated.get(id)
+    if (!acc || acc.cols !== grid.cols || acc.rows !== grid.rows) {
+      acc = { ...grid, active: new Uint8Array(grid.active) }
+      this.accumulated.set(id, acc)
+    } else {
+      for (let i = 0; i < grid.active.length; i++) {
+        if (grid.active[i]) acc.active[i] = 1
+      }
     }
-    return false
-  }
-
-  private unionNotifiedActive(displayId: number, active: Uint8Array): void {
-    const prev = this.lastNotifiedActive.get(displayId)
-    if (!prev || prev.length !== active.length) {
-      this.lastNotifiedActive.set(displayId, new Uint8Array(active))
-      return
-    }
-    for (let i = 0; i < active.length; i++) {
-      if (active[i]) prev[i] = 1
-    }
+    return clusterBoxes(acc, frame.width, frame.height)
   }
 
   private canNotifyRemote(displayId: number, alarmIntervalSec: number): boolean {

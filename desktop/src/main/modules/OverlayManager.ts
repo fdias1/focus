@@ -1,14 +1,9 @@
 import { BrowserWindow, Display } from 'electron'
-import { ChunkGrid } from './ChangeDetector'
+import { Region } from '../../shared/ipc-types'
+import { DIM_ALPHA, FRAME_BORDER_PX } from './FrameAnnotator'
 
-// A 1×1 fully-inactive grid — used to create a solid-dark overlay on a display
-// that has no detected changes (e.g. non-triggering displays in a multi-monitor setup).
-const DARK_GRID: ChunkGrid = { cols: 1, rows: 1, active: new Uint8Array(1) }
-
-// One full-screen overlay window per display.
-// Active chunks (changed pixels) are left transparent; inactive chunks receive a
-// dark 30 % opacity overlay, so only the areas that actually changed remain visible.
-
+// One full-screen overlay window per display: everything is dimmed except the
+// inside of each box, which gets a red frame drawn just outside it.
 const OVERLAY_HTML = encodeURIComponent(`<!DOCTYPE html>
 <html>
 <head>
@@ -21,32 +16,34 @@ const OVERLAY_HTML = encodeURIComponent(`<!DOCTYPE html>
 <body>
 <canvas id="c"></canvas>
 <script>
+  var BORDER = ${FRAME_BORDER_PX};
   var c = document.getElementById('c');
   var ctx = c.getContext('2d');
 
-  // cols/rows are passed each call because chunk count depends on physical resolution.
-  // active is a base64-encoded Uint8Array; 1 byte per chunk, 1 = changed.
-  window.drawGridB64 = function(cols, rows, b64) {
-    var bin = atob(b64);
-    var active = new Uint8Array(bin.length);
-    for (var k = 0; k < bin.length; k++) active[k] = bin.charCodeAt(k);
-    c.width  = window.innerWidth;
-    c.height = window.innerHeight;
-    var cw = c.width  / cols;
-    var ch = c.height / rows;
-    ctx.fillStyle = 'rgba(0,0,0,0.7)';
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.fillStyle = 'rgba(0,0,0,1)';
-    for (var i = 0; i < active.length; i++) {
-      if (active[i]) {
-        var col = i % cols;
-        var row = Math.floor(i / cols);
-        var x0 = col * cw, y0 = row * ch;
-        ctx.fillRect(x0, y0, (col + 1) * cw - x0, (row + 1) * ch - y0);
-      }
+  // boxes are in CSS pixels: [{x, y, width, height}, ...]
+  window.drawBoxes = function(boxes) {
+    var dpr = window.devicePixelRatio || 1;
+    var W = window.innerWidth, H = window.innerHeight;
+    c.width = Math.round(W * dpr);
+    c.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = 'rgba(0,0,0,${DIM_ALPHA})';
+    ctx.fillRect(0, 0, W, H);
+
+    for (var i = 0; i < boxes.length; i++) {
+      var b = boxes[i];
+      // Keep the frame on-screen even when the box touches a display edge.
+      var ox0 = Math.max(0, b.x - BORDER), oy0 = Math.max(0, b.y - BORDER);
+      var ox1 = Math.min(W, b.x + b.width + BORDER), oy1 = Math.min(H, b.y + b.height + BORDER);
+      var ow = ox1 - ox0, oh = oy1 - oy0;
+      ctx.clearRect(ox0, oy0, ow, oh);
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(ox0, oy0, ow, BORDER);
+      ctx.fillRect(ox0, oy1 - BORDER, ow, BORDER);
+      ctx.fillRect(ox0, oy0, BORDER, oh);
+      ctx.fillRect(ox1 - BORDER, oy0, BORDER, oh);
     }
-    ctx.globalCompositeOperation = 'source-over';
   };
 </script>
 </body>
@@ -75,74 +72,50 @@ function createOverlayWindow(display: Display): BrowserWindow {
 
 interface Entry {
   win: BrowserWindow
-  cols: number
-  rows: number
-  // Cumulative OR of all grids received since alarm started.
-  active: Uint8Array
-  // True once the window has finished loading and drawGrid is callable.
   ready: boolean
-  // Grid pending draw if the window wasn't ready yet.
-  pendingDraw: boolean
-  // True when `active` changed since the last redraw — avoids re-sending an
-  // unchanged grid on every snapshot frame.
-  dirty: boolean
+  boxes: Region[] // CSS pixels
+  lastSent: string | null
 }
 
 export class OverlayManager {
   private entries = new Map<number, Entry>()
 
-  // grid is in logical chunk coordinates (100 × 100) regardless of scaleFactor.
-  // display is needed to position and size the window.
-  update(grid: ChunkGrid, display: Display): void {
-    let entry = this.entries.get(display.id)
+  // boxes are in physical pixels of a frame sized frameWidth × frameHeight.
+  update(boxes: Region[], display: Display, frameWidth: number, frameHeight: number): void {
+    const sx = display.bounds.width / frameWidth
+    const sy = display.bounds.height / frameHeight
+    const cssBoxes = boxes.map((b) => ({
+      x: b.x * sx,
+      y: b.y * sy,
+      width: b.width * sx,
+      height: b.height * sy
+    }))
 
+    let entry = this.entries.get(display.id)
     if (!entry) {
       const win = createOverlayWindow(display)
-      const active = new Uint8Array(grid.cols * grid.rows)
-      entry = { win, cols: grid.cols, rows: grid.rows, active, ready: false, pendingDraw: false, dirty: true }
+      entry = { win, ready: false, boxes: cssBoxes, lastSent: null }
       this.entries.set(display.id, entry)
 
       win.loadURL(`data:text/html;charset=utf-8,${OVERLAY_HTML}`)
-
       win.webContents.once('did-finish-load', () => {
         const e = this.entries.get(display.id)
         if (!e || e.win.isDestroyed()) return
         e.ready = true
-        if (e.pendingDraw) this.redraw(e)
+        this.redraw(e)
       })
-
       win.on('closed', () => this.entries.delete(display.id))
+      return
     }
 
-    // Accumulate: once a chunk is active it stays active until hideAll().
-    // If resolution changed and grid dimensions differ, reset the buffer.
-    if (entry.cols !== grid.cols || entry.rows !== grid.rows) {
-      entry.cols = grid.cols
-      entry.rows = grid.rows
-      entry.active = new Uint8Array(grid.cols * grid.rows)
-      entry.dirty = true
-    }
-    for (let i = 0; i < grid.active.length; i++) {
-      if (grid.active[i] && !entry.active[i]) {
-        entry.active[i] = 1
-        entry.dirty = true
-      }
-    }
-
-    if (!entry.dirty) return
-
-    if (entry.ready) {
-      this.redraw(entry)
-    } else {
-      entry.pendingDraw = true
-    }
+    entry.boxes = cssBoxes
+    if (entry.ready) this.redraw(entry)
   }
 
-  // Creates a fully-dark overlay on a display that has no active chunks.
-  // No-op if an overlay already exists for this display.
+  // Fully dims a display that has no boxes. No-op if an overlay already exists.
   darken(display: Display): void {
     if (!this.entries.has(display.id)) {
-      this.update(DARK_GRID, display)
+      this.update([], display, display.bounds.width, display.bounds.height)
     }
   }
 
@@ -155,14 +128,11 @@ export class OverlayManager {
 
   private redraw(entry: Entry): void {
     if (entry.win.isDestroyed()) return
-    // Encode the Uint8Array as base64 — ~6× smaller payload than a JSON array
-    // and avoids parsing tens of thousands of comma-separated tokens.
-    const b64 = Buffer.from(entry.active).toString('base64')
+    const payload = JSON.stringify(entry.boxes)
+    if (payload === entry.lastSent) return
+    entry.lastSent = payload
     entry.win.webContents
-      .executeJavaScript(
-        `window.drawGridB64 && window.drawGridB64(${entry.cols},${entry.rows},"${b64}")`
-      )
+      .executeJavaScript(`window.drawBoxes && window.drawBoxes(${payload})`)
       .catch(() => { /* window may have been destroyed */ })
-    entry.dirty = false
   }
 }
