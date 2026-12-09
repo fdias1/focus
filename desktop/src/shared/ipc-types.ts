@@ -22,7 +22,7 @@ export interface AppConfig {
   alarmInterval: number        // seconds, default 60
   watchAreas: WatchArea[]      // empty = monitor all displays at full
   localNotifications: boolean  // OS sound alarm, default true
-  remoteNotifications: boolean // push to paired mobiles, default false
+  remoteNotifications: boolean // alerts to paired Telegram chats, default false
   telegramScreenshots: boolean // attach a screenshot to Telegram alerts, default false
   airplaneMode: boolean        // disables remote command poller, default false
 }

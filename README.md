@@ -11,16 +11,16 @@ When enabled, Focus does two things simultaneously:
 
 The app always starts in the **Active** state. One click in the system tray turns everything on or off.
 
-## Remote notifications (PWA)
+## Remote notifications and commands (Telegram)
 
-Focus can push alerts to your phone via a companion PWA at `https://focus-server-three.vercel.app/mobile`.
+Focus can send alerts to Telegram and take commands from it.
 
-- Open the PWA in Safari (iOS) or Chrome (Android/desktop) and add it to your Home Screen
-- Enable push notifications when prompted
-- In the desktop app: enable **Remote (push to mobile)** and click **Pair Device**
-- Scan the QR code with the PWA's scanner or enter the code manually
+- In the desktop app: enable **Remote (Telegram)** and click **Pair Telegram**
+- Send the `/pair <code>` command shown in the window to the Focus bot
 
-When a change is detected, all paired devices receive a push notification. When you return to your desk (mouse movement), the notification list on paired devices is cleared automatically.
+When a change is detected, every paired chat gets a message (optionally with a screenshot).
+
+From Telegram you can send `/monitor` (start monitoring) and `/release` (turn Focus off). The bot answers right away that the command was queued. The desktop checks for commands every 10 minutes, or every 5 seconds while an alarm is active. Once it runs the command, it replies in the chat with a screenshot of the current screen. Commands not picked up within 30 minutes expire and are reported as "no response".
 
 ## Configuration
 
@@ -50,8 +50,8 @@ Click **+ Add Watch Area** to draw a rectangle on any connected display. Only pi
 
 - [Electron](https://www.electronjs.org/) + TypeScript — desktop app
 - React — configuration window
-- Next.js — server + PWA (hosted on Vercel)
-- Neon (Postgres) — pairing and subscription storage
+- Next.js — server API + Telegram webhook (hosted on Vercel)
+- Neon (Postgres) — pairing and remote command storage
 
 ## Requirements
 

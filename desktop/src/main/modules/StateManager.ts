@@ -4,13 +4,19 @@ import { AppConfig, AppState, Region } from '../../shared/ipc-types'
 import { ConfigStore } from './ConfigStore'
 import { WakeLockManager } from './WakeLockManager'
 import { InactivityDetector } from './InactivityDetector'
-import { ScreenScanner, Frame, getScreenPermissionStatus, encodeAnnotatedJpeg } from './ScreenScanner'
+import {
+  ScreenScanner,
+  Frame,
+  getScreenPermissionStatus,
+  captureScreenshots,
+  encodeAnnotatedJpeg
+} from './ScreenScanner'
 import { hasSignificantChange, getTrayExclusionRegion, ChunkGrid } from './ChangeDetector'
 import { clusterBoxes, hasUncoveredBox } from './BoxClusterer'
 import { AlarmManager } from './AlarmManager'
 import { OverlayManager } from './OverlayManager'
 import { RemoteNotifier } from './RemoteNotifier'
-import { CommandPoller } from './CommandPoller'
+import { CommandPoller, RemoteCommand } from './CommandPoller'
 
 export { getScreenPermissionStatus }
 
@@ -44,12 +50,12 @@ export class StateManager extends EventEmitter {
     this.inactivity.on('active', () => this.onActive())
     this.scanner.on('frame', (frame: Frame) => this.onFrame(frame))
     this.scanner.on('permissionDenied', () => this.emit('screenPermissionDenied'))
-    this.poller.on('startMonitoring', (ids: string[]) => this.forceMonitoring(ids))
-    this.poller.on('stopMonitoring', () => this.stop())
+    this.poller.on('commands', (cmds: RemoteCommand[]) => this.onRemoteCommands(cmds))
 
     // Poller runs at all times (incl. OFF) so remote /monitor and /release
-    // can wake the app. Only active when remote notifications are enabled —
-    // polling against a server no one uses wastes Neon/Vercel free-tier quota.
+    // can wake the app. Off when remote notifications are disabled (no one can
+    // send commands) and in airplane mode (user kill switch). Polls every
+    // 10 min, or every 5 s while in ALARM (see transition()).
     if (!this.config.get().airplaneMode && this.config.get().remoteNotifications) this.poller.start()
   }
 
@@ -92,13 +98,13 @@ export class StateManager extends EventEmitter {
    * During the wait, inactivity events are ignored — the tray icon goes yellow
    * to signal "monitoring starts soon". When called for a remote command, the
    * supplied commandIds are acked back to the server once MONITORING begins,
-   * so the Telegram handler can confirm to the user.
+   * which sends the confirmation (with a screenshot) to Telegram.
    */
   forceMonitoring(commandIds: string[] = []): void {
     // Already monitoring/alarming — nothing to start, but still ack so the
     // remote caller doesn't time out.
     if (this._current === 'monitoring' || this._current === 'alarm') {
-      if (commandIds.length > 0) this.remote.ackMonitor(commandIds)
+      void this.ackCommands(commandIds)
       return
     }
     // Coalesce repeated triggers during the wait window: accumulate command IDs
@@ -164,7 +170,24 @@ export class StateManager extends EventEmitter {
 
     const ids = this.pendingMonitorCommandIds
     this.pendingMonitorCommandIds = []
-    if (ids.length > 0) this.remote.ackMonitor(ids)
+    void this.ackCommands(ids)
+  }
+
+  private onRemoteCommands(cmds: RemoteCommand[]): void {
+    for (const cmd of cmds) {
+      if (cmd.type === 'monitor') {
+        this.forceMonitoring([cmd.id])
+      } else {
+        this.stop()
+        void this.ackCommands([cmd.id])
+      }
+    }
+  }
+
+  private async ackCommands(ids: string[]): Promise<void> {
+    if (ids.length === 0) return
+    const screenshots = await captureScreenshots()
+    this.remote.ackCommands(ids, screenshots)
   }
 
   private cancelPendingMonitor(): void {
@@ -185,7 +208,6 @@ export class StateManager extends EventEmitter {
 
   private onActive(): void {
     if (this._current === 'off' || this._current === 'pending-monitor') return
-    const wasAlarming = this._current === 'alarm'
     this.scanner.stop()
     this.alarm.reset()
     this.overlay.hideAll()
@@ -194,9 +216,6 @@ export class StateManager extends EventEmitter {
     this.lastNotifiedBoxes.clear()
     this.lastRemoteNotifyAt.clear()
     this.transition('active')
-    if (wasAlarming && this.config.get().remoteNotifications) {
-      this.remote.clear()
-    }
   }
 
   private onFrame(frame: Frame): void {
@@ -293,6 +312,7 @@ export class StateManager extends EventEmitter {
   private transition(next: AppState): void {
     if (this._current === next) return
     this._current = next
+    this.poller.setFast(next === 'alarm')
     this.emit('stateChanged', next)
   }
 }

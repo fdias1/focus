@@ -52,7 +52,7 @@ All time values are stored internally in **seconds**.
   alarmInterval:       number      // default: 60
   watchAreas:          WatchArea[] // empty = monitor every display fully
   localNotifications:  boolean     // default: true  — OS sound alarm
-  remoteNotifications: boolean     // default: false — push to paired mobiles
+  remoteNotifications: boolean     // default: false — alerts to paired Telegram chats
 }
 ```
 
@@ -98,4 +98,4 @@ Use typed IPC channels (contextBridge + ipcRenderer/ipcMain). Define all channel
 
 ## Future extension point
 
-`AlarmManager` must expose a `notifiers` plugin slot for future remote notification support (mobile companion app). The interface should accept an array of notifier objects implementing `notify(): void`. The OS sound notifier is the default implementation.
+`AlarmManager` must expose a `notifiers` plugin slot for additional remote notification channels. The interface should accept an array of notifier objects implementing `notify(): void`. The OS sound notifier is the default implementation.

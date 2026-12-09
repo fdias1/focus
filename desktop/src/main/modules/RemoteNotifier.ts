@@ -2,16 +2,15 @@ import { ConfigStore } from './ConfigStore'
 import { SERVER_URL } from './constants'
 
 /**
- * Sends push events to all paired mobile/web clients.
+ * Sends alerts and command acks to the server, which relays them to Telegram.
  * All calls are fire-and-forget — errors are silently swallowed.
  */
 export class RemoteNotifier {
   constructor(private readonly config: ConfigStore) {}
 
   /**
-   * Notify paired devices that a screen change was detected. When `image`
-   * is provided, the server forwards it as an attached photo to Telegram chats
-   * (web-push subscribers still receive the same text-only payload).
+   * Notify paired Telegram chats that a screen change was detected. When
+   * `image` is provided, the server forwards it as an attached photo.
    */
   notify(image?: Buffer): void {
     const { desktopId, apiKey } = this.config.getServerCredentials()
@@ -27,28 +26,24 @@ export class RemoteNotifier {
     }).catch(() => {})
   }
 
-  /** Confirm to the server that monitor commands have been applied. */
-  ackMonitor(commandIds: string[]): void {
+  /**
+   * Confirm executed remote commands. The server relays the confirmation, with
+   * the screenshots attached, to the Telegram chat that issued each command.
+   */
+  ackCommands(commandIds: string[], screenshots: Buffer[]): void {
     if (commandIds.length === 0) return
     const { desktopId, apiKey } = this.config.getServerCredentials()
     if (!desktopId || !apiKey) return
 
-    fetch(`${SERVER_URL}/api/monitor-ack`, {
+    fetch(`${SERVER_URL}/api/command-ack`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ desktopId, apiKey, commandIds })
-    }).catch(() => {})
-  }
-
-  /** Notify paired devices that the user is active again — clears their notification list. */
-  clear(): void {
-    const { desktopId, apiKey } = this.config.getServerCredentials()
-    if (!desktopId || !apiKey) return
-
-    fetch(`${SERVER_URL}/api/clear`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ desktopId, apiKey })
+      body: JSON.stringify({
+        desktopId,
+        apiKey,
+        commandIds,
+        imagesBase64: screenshots.map((b) => b.toString('base64'))
+      })
     }).catch(() => {})
   }
 }

@@ -201,7 +201,7 @@ export default function App() {
 
         <div style={styles.row}>
           <Toggle
-            label="Remote (push to mobile)"
+            label="Remote (Telegram)"
             checked={config.remoteNotifications}
             onChange={(v) => { updateConfig({ remoteNotifications: v }); setPairError('') }}
           />
@@ -217,7 +217,7 @@ export default function App() {
                 if (!result.ok && result.error) setPairError(result.error)
               }}
             >
-              {pairing ? 'Connecting…' : 'Pair Device'}
+              {pairing ? 'Connecting…' : 'Pair Telegram'}
             </button>
           )}
         </div>

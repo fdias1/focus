@@ -38,6 +38,29 @@ export async function requestScreenPermission(): Promise<'granted' | 'denied' | 
 const SCREENSHOT_MAX_WIDTH = 1600
 const SCREENSHOT_JPEG_QUALITY = 70
 
+// Downscaled JPEGs keep the request well under Vercel's 4.5 MB body limit
+// even with several displays. Empty when screen capture is not permitted.
+export async function captureScreenshots(): Promise<Buffer[]> {
+  if (getScreenPermissionStatus() !== 'granted') return []
+  try {
+    const displays = screen.getAllDisplays()
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: SCREENSHOT_MAX_WIDTH, height: SCREENSHOT_MAX_WIDTH }
+    })
+    const ordered = displays
+      .map((d) => sources.find((s) => s.display_id === String(d.id)))
+      .filter((s): s is Electron.DesktopCapturerSource => s !== undefined)
+    const list = ordered.length > 0 ? ordered : sources
+    return list
+      .filter((s) => !s.thumbnail.isEmpty())
+      .map((s) => s.thumbnail.toJPEG(SCREENSHOT_JPEG_QUALITY))
+  } catch (e) {
+    console.error('[ScreenScanner] screenshot failed:', e)
+    return []
+  }
+}
+
 // Downscales first so the annotation cost is bounded, the border keeps its
 // thickness in the image the phone displays, and the upload stays well under
 // Vercel's 4.5 MB body limit.

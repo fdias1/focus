@@ -1,7 +1,8 @@
 import { db } from '@/db'
-import { desktopDevices, monitorCommands, pairingTokens } from '@/db/schema'
-import { validateDesktop, err, json } from '@/lib/auth'
-import { and, eq, isNotNull, lt } from 'drizzle-orm'
+import { commands, desktopDevices, pairingTokens } from '@/db/schema'
+import { err, json } from '@/lib/auth'
+import { COMMAND_TIMEOUT_MS, expireStaleCommands } from '@/lib/commands'
+import { and, eq, inArray, lt, or } from 'drizzle-orm'
 import { z } from 'zod'
 
 const Body = z.object({
@@ -12,70 +13,70 @@ const Body = z.object({
 export async function POST(req: Request) {
   const parsed = Body.safeParse(await req.json())
   if (!parsed.success) return err('desktopId and apiKey are required')
+  const { desktopId, apiKey } = parsed.data
 
-  const desktopId = await validateDesktop(parsed.data)
-  if (!desktopId) return err('unauthorized', 401)
+  // Hot path: one read-only query that both authenticates and lists pending
+  // commands. Writes only happen when there is something to deliver.
+  const rows = await db
+    .select({
+      desktopId: desktopDevices.id,
+      commandId: commands.id,
+      type: commands.type,
+      createdAt: commands.createdAt
+    })
+    .from(desktopDevices)
+    .leftJoin(
+      commands,
+      and(eq(commands.desktopId, desktopDevices.id), eq(commands.state, 'pending'))
+    )
+    .where(and(eq(desktopDevices.id, desktopId), eq(desktopDevices.apiKey, apiKey)))
 
-  // Probabilistic cleanup (~1% of requests) to prune stale rows without a
-  // dedicated cron job. Runs fire-and-forget so it never blocks the response.
+  if (rows.length === 0) return err('unauthorized', 401)
+
+  // ~1% of polls prune stale rows, so no cron is needed. Awaited because
+  // Vercel may freeze the function as soon as the response is sent.
   if (Math.random() < 0.01) {
     const now = new Date()
-    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
-    Promise.all([
+    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+    await Promise.all([
       db.delete(pairingTokens).where(lt(pairingTokens.expiresAt, now)),
-      db.delete(monitorCommands).where(
-        and(
-          eq(monitorCommands.desktopId, desktopId),
-          lt(monitorCommands.createdAt, sevenDaysAgo)
+      db
+        .delete(commands)
+        .where(
+          and(
+            eq(commands.desktopId, desktopId),
+            or(eq(commands.state, 'confirmed'), eq(commands.state, 'expired')),
+            lt(commands.createdAt, weekAgo)
+          )
         )
-      )
     ]).catch(() => {})
   }
 
-  // Quick read to skip the 3 UPDATEs when nothing is pending — the common case.
-  const [device, pendingCmd] = await Promise.all([
-    db
-      .select({ pendingMonitorAt: desktopDevices.pendingMonitorAt, pendingReleaseAt: desktopDevices.pendingReleaseAt })
-      .from(desktopDevices)
-      .where(eq(desktopDevices.id, desktopId))
-      .limit(1),
-    db
-      .select({ id: monitorCommands.id })
-      .from(monitorCommands)
-      .where(and(eq(monitorCommands.desktopId, desktopId), eq(monitorCommands.state, 'pending')))
-      .limit(1)
-  ])
+  const pending = rows.filter((r) => r.commandId !== null)
+  if (pending.length === 0) return json({ commands: [] })
 
-  if (!device[0]?.pendingMonitorAt && !device[0]?.pendingReleaseAt && pendingCmd.length === 0) {
-    return json({ startMonitoring: false, stopMonitoring: false, monitorCommandIds: [] })
+  const cutoff = Date.now() - COMMAND_TIMEOUT_MS
+  const fresh = pending.filter((r) => r.createdAt!.getTime() >= cutoff)
+  if (fresh.length < pending.length) {
+    await expireStaleCommands(eq(commands.desktopId, desktopId))
   }
+  if (fresh.length === 0) return json({ commands: [] })
 
-  // Atomic consume: clear pending flags and mark commands as delivered.
-  // UPDATE+RETURNING prevents double-consume when two pollers race.
-  const [monCleared, relCleared, deliveredCommands] = await Promise.all([
-    db
-      .update(desktopDevices)
-      .set({ pendingMonitorAt: null })
-      .where(and(eq(desktopDevices.id, desktopId), isNotNull(desktopDevices.pendingMonitorAt)))
-      .returning({ id: desktopDevices.id }),
-    db
-      .update(desktopDevices)
-      .set({ pendingReleaseAt: null })
-      .where(and(eq(desktopDevices.id, desktopId), isNotNull(desktopDevices.pendingReleaseAt)))
-      .returning({ id: desktopDevices.id }),
-    db
-      .update(monitorCommands)
-      .set({ state: 'delivered' })
-      .where(and(eq(monitorCommands.desktopId, desktopId), eq(monitorCommands.state, 'pending')))
-      .returning({ id: monitorCommands.id })
-  ])
+  // Conditional on state so a racing poll cannot deliver the same command twice.
+  const delivered = await db
+    .update(commands)
+    .set({ state: 'delivered' })
+    .where(
+      and(
+        inArray(
+          commands.id,
+          fresh.map((r) => r.commandId!)
+        ),
+        eq(commands.state, 'pending')
+      )
+    )
+    .returning({ id: commands.id, type: commands.type, createdAt: commands.createdAt })
 
-  const monitorCommandIds = deliveredCommands.map((c) => c.id)
-  const startMonitoring = monCleared.length > 0 || monitorCommandIds.length > 0
-
-  return json({
-    startMonitoring,
-    stopMonitoring: relCleared.length > 0,
-    monitorCommandIds
-  })
+  delivered.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+  return json({ commands: delivered.map(({ id, type }) => ({ id, type })) })
 }

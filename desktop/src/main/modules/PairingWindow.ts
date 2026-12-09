@@ -1,11 +1,10 @@
 import { BrowserWindow } from 'electron'
-import QRCode from 'qrcode'
 import { PairResult } from '../../shared/ipc-types'
 import { ConfigStore } from './ConfigStore'
 import { ensureDesktopRegistered } from './DesktopRegistrar'
 import { SERVER_URL } from './constants'
 
-let qrWindow: BrowserWindow | null = null
+let pairWindow: BrowserWindow | null = null
 
 async function createPairingToken(
   desktopId: string,
@@ -37,7 +36,7 @@ async function waitForPairing(
 ): Promise<boolean> {
   while (!signal.aborted) {
     await new Promise<void>((r) => {
-      const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); r() }, 3000)
+      const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); r() }, 5000)
       const onAbort = (): void => { clearTimeout(t); r() }
       signal.addEventListener('abort', onAbort, { once: true })
     })
@@ -58,10 +57,10 @@ async function waitForPairing(
   return false
 }
 
-export async function openQRWindow(config: ConfigStore): Promise<PairResult> {
-  // Only one QR window at a time.
-  if (qrWindow && !qrWindow.isDestroyed()) {
-    qrWindow.focus()
+export async function openPairingWindow(config: ConfigStore): Promise<PairResult> {
+  // Only one pairing window at a time.
+  if (pairWindow && !pairWindow.isDestroyed()) {
+    pairWindow.focus()
     return { ok: true }
   }
 
@@ -88,17 +87,13 @@ export async function openQRWindow(config: ConfigStore): Promise<PairResult> {
   }
   const { token } = tokenResult
 
-  // QR payload: versioned so the mobile app can parse it.
-  const qrPayload = JSON.stringify({ v: 1, token, server: SERVER_URL })
-  const qrSvg = await QRCode.toString(qrPayload, { type: 'svg', margin: 2 })
-
   const html = encodeURIComponent(`<!DOCTYPE html>
 <html>
 <head>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body {
-    width: 300px; height: 360px;
+    width: 300px; height: 240px;
     display: flex; flex-direction: column;
     align-items: center; justify-content: center;
     gap: 16px;
@@ -106,8 +101,12 @@ export async function openQRWindow(config: ConfigStore): Promise<PairResult> {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     -webkit-app-region: drag;
   }
-  .qr { width: 220px; height: 220px; }
-  .qr svg { width: 100%; height: 100%; }
+  .title { font-size: 14px; font-weight: 600; color: #111827; }
+  .cmd {
+    font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px;
+    background: #f3f4f6; border-radius: 6px; padding: 6px 10px; color: #111827;
+    -webkit-app-region: no-drag; user-select: all;
+  }
   .token {
     font-size: 28px; font-weight: 700; letter-spacing: 0.15em;
     color: #111827; font-variant-numeric: tabular-nums;
@@ -116,13 +115,14 @@ export async function openQRWindow(config: ConfigStore): Promise<PairResult> {
 </style>
 </head>
 <body>
-  <div class="qr">${qrSvg}</div>
+  <div class="title">Pair with Telegram</div>
   <div class="token">${token}</div>
-  <div class="hint">Scan with Focus on your phone<br>or enter the code manually.<br>Expires in 5 minutes.</div>
+  <div class="cmd">/pair ${token}</div>
+  <div class="hint">Send this command to the Focus bot on Telegram.<br>Expires in 5 minutes.</div>
 </body>
 </html>`)
 
-  // Count current pairings BEFORE showing the QR so we don't miss a confirm
+  // Count current pairings BEFORE showing the code so we don't miss a confirm
   // that races in while we're still setting up the poll.
   let previousCount = 0
   try {
@@ -132,33 +132,33 @@ export async function openQRWindow(config: ConfigStore): Promise<PairResult> {
     if (res.ok) previousCount = ((await res.json()) as unknown[]).length
   } catch { /* ignore */ }
 
-  qrWindow = new BrowserWindow({
+  pairWindow = new BrowserWindow({
     width: 300,
-    height: 360,
+    height: 240,
     resizable: false,
     frame: true,
     title: 'Pair Device',
     alwaysOnTop: true,
     webPreferences: { nodeIntegration: false, contextIsolation: true }
   })
-  qrWindow.setMenu(null)
-  qrWindow.loadURL(`data:text/html;charset=utf-8,${html}`)
+  pairWindow.setMenu(null)
+  pairWindow.loadURL(`data:text/html;charset=utf-8,${html}`)
 
   const controller = new AbortController()
-  qrWindow.on('closed', () => {
+  pairWindow.on('closed', () => {
     controller.abort()
-    qrWindow = null
+    pairWindow = null
   })
 
   // Auto-close when pairing is confirmed or token expires (5 min).
   const timeout = setTimeout(() => {
     controller.abort()
-    if (qrWindow && !qrWindow.isDestroyed()) qrWindow.close()
+    if (pairWindow && !pairWindow.isDestroyed()) pairWindow.close()
   }, 5 * 60 * 1000)
 
   waitForPairing(desktopId, apiKey, previousCount, controller.signal).then((paired) => {
     clearTimeout(timeout)
-    if (paired && qrWindow && !qrWindow.isDestroyed()) qrWindow.close()
+    if (paired && pairWindow && !pairWindow.isDestroyed()) pairWindow.close()
   })
 
   return { ok: true }

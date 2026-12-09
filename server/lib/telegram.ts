@@ -62,8 +62,10 @@ export async function sendTelegramPhoto(
 
   const form = new FormData()
   form.append('chat_id', String(chatId))
-  form.append('caption', caption)
-  form.append('parse_mode', opts.parseMode ?? 'MarkdownV2')
+  if (caption) {
+    form.append('caption', caption)
+    form.append('parse_mode', opts.parseMode ?? 'MarkdownV2')
+  }
   const mime = opts.mime ?? 'image/png'
   const filename = mime === 'image/jpeg' ? 'screen.jpg' : 'screen.png'
   form.append('photo', new Blob([new Uint8Array(photo)], { type: mime }), filename)
