@@ -1,5 +1,5 @@
 import { db } from '@/db'
-import { pairings } from '@/db/schema'
+import { telegramPairings } from '@/db/schema'
 import { err, json, validateDesktop } from '@/lib/auth'
 import { eq } from 'drizzle-orm'
 
@@ -15,13 +15,13 @@ export async function GET(
 
   const rows = await db
     .select({
-      id: pairings.id,
-      clientId: pairings.clientId,
-      nickname: pairings.nickname,
-      createdAt: pairings.createdAt
+      id: telegramPairings.id,
+      chatId: telegramPairings.chatId,
+      nickname: telegramPairings.nickname,
+      createdAt: telegramPairings.createdAt
     })
-    .from(pairings)
-    .where(eq(pairings.desktopId, desktopId))
+    .from(telegramPairings)
+    .where(eq(telegramPairings.desktopId, desktopId))
 
   return json(rows)
 }

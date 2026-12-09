@@ -1,16 +1,8 @@
 import { db } from '@/db'
-import {
-  desktopDevices,
-  monitorCommands,
-  pairingTokens,
-  telegramChats,
-  telegramPairings
-} from '@/db/schema'
-import { and, eq, gt, inArray } from 'drizzle-orm'
+import { pairingTokens, telegramChats, telegramPairings } from '@/db/schema'
+import { and, eq, gt } from 'drizzle-orm'
+import { CommandType, enqueueCommands, expireStaleCommands } from './commands'
 import { escapeMarkdownV2 } from './telegram'
-
-const MONITOR_CONFIRM_TIMEOUT_MS = 25_000
-const MONITOR_CONFIRM_POLL_MS = 1_000
 
 function fmtId(id: string): string {
   return id.slice(0, 8)
@@ -67,7 +59,21 @@ export function helpReply(): string {
   ].join('\n')
 }
 
-export async function handleMonitor(chatId: number, posArg?: string): Promise<string> {
+export function handleMonitor(chatId: number, posArg?: string): Promise<string> {
+  return issueCommand(chatId, 'monitor', posArg)
+}
+
+export function handleRelease(chatId: number, posArg?: string): Promise<string> {
+  return issueCommand(chatId, 'release', posArg)
+}
+
+// Fire-and-forget: the desktop picks the command up on its next poll (≤10 min,
+// every 5 s while an alarm is active) and its ack sends the confirmation.
+async function issueCommand(
+  chatId: number,
+  type: CommandType,
+  posArg: string | undefined
+): Promise<string> {
   let targets: Array<{ desktopId: string; nickname: string | null }>
   if (posArg !== undefined) {
     const result = await resolvePosition(chatId, posArg)
@@ -82,84 +88,23 @@ export async function handleMonitor(chatId: number, posArg?: string): Promise<st
     if (targets.length === 0) return 'No paired desktops\\. Use `/pair <code>` first\\.'
   }
 
-  // Insert one command per target. Desktop will pick them up via /api/poll
-  // and confirm via /api/monitor-ack after entering MONITORING state.
-  const inserted = await db
-    .insert(monitorCommands)
-    .values(targets.map((t) => ({ desktopId: t.desktopId, chatId })))
-    .returning({ id: monitorCommands.id, desktopId: monitorCommands.desktopId })
+  await expireStaleCommands()
+  await enqueueCommands(
+    chatId,
+    targets.map((t) => t.desktopId),
+    type
+  )
 
-  // Legacy signal — also flips pendingMonitorAt so older desktop builds still react.
-  await db
-    .update(desktopDevices)
-    .set({ pendingMonitorAt: new Date() })
-    .where(inArray(desktopDevices.id, targets.map((t) => t.desktopId)))
-
-  const confirmed = await waitForConfirmations(inserted.map((c) => c.id))
-
-  const commandToDesktop = new Map(inserted.map((c) => [c.id, c.desktopId]))
-  const okDesktops = new Set<string>()
-  for (const id of confirmed) {
-    const d = commandToDesktop.get(id)
-    if (d) okDesktops.add(d)
-  }
-
-  const lines = targets.map((t) => {
-    const label = t.nickname
-      ? `*${escapeMarkdownV2(t.nickname)}*`
-      : `\`${fmtId(t.desktopId)}\``
-    return okDesktops.has(t.desktopId)
-      ? `✓ ${label} — monitoring`
-      : `✗ ${label} — no response`
-  })
-  return ['*Monitor status*', '', ...lines].join('\n')
-}
-
-async function waitForConfirmations(commandIds: string[]): Promise<Set<string>> {
-  const startedAt = Date.now()
-  let confirmed = new Set<string>()
-  while (
-    Date.now() - startedAt < MONITOR_CONFIRM_TIMEOUT_MS &&
-    confirmed.size < commandIds.length
-  ) {
-    await new Promise((r) => setTimeout(r, MONITOR_CONFIRM_POLL_MS))
-    const rows = await db
-      .select({ id: monitorCommands.id, state: monitorCommands.state })
-      .from(monitorCommands)
-      .where(inArray(monitorCommands.id, commandIds))
-    confirmed = new Set(rows.filter((r) => r.state === 'confirmed').map((r) => r.id))
-  }
-  return confirmed
-}
-
-export async function handleRelease(chatId: number, posArg?: string): Promise<string> {
-  if (posArg !== undefined) {
-    const result = await resolvePosition(chatId, posArg)
-    if ('error' in result) return result.error
-    await db
-      .update(desktopDevices)
-      .set({ pendingReleaseAt: new Date() })
-      .where(eq(desktopDevices.id, result.desktopId))
-    const label = result.nickname
-      ? `*${escapeMarkdownV2(result.nickname)}*`
-      : `\`${fmtId(result.desktopId)}\``
-    return `✓ Release triggered on ${label}\\.`
-  }
-
-  const paired = await db
-    .select({ desktopId: telegramPairings.desktopId })
-    .from(telegramPairings)
-    .where(eq(telegramPairings.chatId, chatId))
-
-  if (paired.length === 0) return 'No paired desktops\\. Use `/pair <code>` first\\.'
-
-  const ids = paired.map((p) => p.desktopId)
-  await db
-    .update(desktopDevices)
-    .set({ pendingReleaseAt: new Date() })
-    .where(inArray(desktopDevices.id, ids))
-
-  return `✓ Release triggered on ${ids.length} desktop\\(s\\)\\.`
+  const who =
+    targets.length === 1
+      ? targets[0].nickname
+        ? `*${escapeMarkdownV2(targets[0].nickname)}*`
+        : `\`${fmtId(targets[0].desktopId)}\``
+      : `${targets.length} desktops`
+  return [
+    `⏳ /${type} sent to ${who}\\.`,
+    'It runs within 10 minutes \\(right away if an alarm is active\\)\\. You will get a confirmation here\\.'
+  ].join('\n')
 }
 
 export async function handlePair(

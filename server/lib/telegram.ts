@@ -55,16 +55,20 @@ export async function sendTelegramPhoto(
   chatId: number,
   photo: Buffer,
   caption: string,
-  opts: { parseMode?: 'MarkdownV2' | 'HTML' } = {}
+  opts: { parseMode?: 'MarkdownV2' | 'HTML'; mime?: 'image/png' | 'image/jpeg' } = {}
 ): Promise<SendResult> {
   const token = process.env.TELEGRAM_BOT_TOKEN
   if (!token) return { ok: false, statusCode: 0, description: 'TELEGRAM_BOT_TOKEN not set' }
 
   const form = new FormData()
   form.append('chat_id', String(chatId))
-  form.append('caption', caption)
-  form.append('parse_mode', opts.parseMode ?? 'MarkdownV2')
-  form.append('photo', new Blob([new Uint8Array(photo)], { type: 'image/png' }), 'screen.png')
+  if (caption) {
+    form.append('caption', caption)
+    form.append('parse_mode', opts.parseMode ?? 'MarkdownV2')
+  }
+  const mime = opts.mime ?? 'image/png'
+  const filename = mime === 'image/jpeg' ? 'screen.jpg' : 'screen.png'
+  form.append('photo', new Blob([new Uint8Array(photo)], { type: mime }), filename)
 
   const res = await fetch(`${API_BASE}${token}/sendPhoto`, {
     method: 'POST',

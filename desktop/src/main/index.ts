@@ -5,7 +5,7 @@ import { StateManager } from './modules/StateManager'
 import { TrayManager } from './modules/TrayManager'
 import { selectArea } from './modules/AreaSelector'
 import { ensureDesktopRegistered } from './modules/DesktopRegistrar'
-import { openQRWindow } from './modules/QRWindow'
+import { openPairingWindow } from './modules/PairingWindow'
 import { requestScreenPermission, getScreenPermissionStatus } from './modules/ScreenScanner'
 import { IPC, AppConfig } from '../shared/ipc-types'
 
@@ -89,7 +89,7 @@ app.whenReady().then(async () => {
     return displays.map((d, i) => ({ id: d.id, index: i, primary: d.id === primaryId }))
   })
   ipcMain.handle(IPC.GET_DESKTOP_ID, () => config.getServerCredentials().desktopId)
-  ipcMain.handle(IPC.PAIR_DEVICE, async () => openQRWindow(config))
+  ipcMain.handle(IPC.PAIR_DEVICE, async () => openPairingWindow(config))
   ipcMain.handle(IPC.GET_SCREEN_PERMISSION, () => getScreenPermissionStatus())
   ipcMain.handle(IPC.OPEN_SCREEN_SETTINGS, () => requestScreenPermission())
 
