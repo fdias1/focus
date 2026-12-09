@@ -45,9 +45,10 @@ export class StateManager extends EventEmitter {
     this.poller.on('commands', (cmds: RemoteCommand[]) => this.onRemoteCommands(cmds))
 
     // Poller runs at all times (incl. OFF) so remote /monitor and /release
-    // can wake the app. Airplane mode is the user-controlled kill switch.
-    // It polls every 10 min, or every 5 s while in ALARM (see transition()).
-    if (!this.config.get().airplaneMode) this.poller.start()
+    // can wake the app. Off when remote notifications are disabled (no one can
+    // send commands) and in airplane mode (user kill switch). Polls every
+    // 10 min, or every 5 s while in ALARM (see transition()).
+    if (!this.config.get().airplaneMode && this.config.get().remoteNotifications) this.poller.start()
   }
 
   get current(): AppState { return this._current }
@@ -128,9 +129,10 @@ export class StateManager extends EventEmitter {
 
   /** Hot-applies time-sensitive config fields while running. */
   applyConfig(partial: Partial<AppConfig>): void {
-    if (partial.airplaneMode !== undefined) {
-      if (partial.airplaneMode) this.poller.stop()
-      else this.poller.start()
+    if (partial.airplaneMode !== undefined || partial.remoteNotifications !== undefined) {
+      const cfg = { ...this.config.get(), ...partial }
+      if (!cfg.airplaneMode && cfg.remoteNotifications) this.poller.start()
+      else this.poller.stop()
       this.emit('configChanged')
     }
     if (this._current === 'off') return

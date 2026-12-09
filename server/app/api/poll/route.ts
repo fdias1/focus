@@ -1,8 +1,8 @@
 import { db } from '@/db'
-import { commands, desktopDevices } from '@/db/schema'
+import { commands, desktopDevices, pairingTokens } from '@/db/schema'
 import { err, json } from '@/lib/auth'
 import { COMMAND_TIMEOUT_MS, expireStaleCommands } from '@/lib/commands'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, lt, or } from 'drizzle-orm'
 import { z } from 'zod'
 
 const Body = z.object({
@@ -32,6 +32,25 @@ export async function POST(req: Request) {
     .where(and(eq(desktopDevices.id, desktopId), eq(desktopDevices.apiKey, apiKey)))
 
   if (rows.length === 0) return err('unauthorized', 401)
+
+  // ~1% of polls prune stale rows, so no cron is needed. Awaited because
+  // Vercel may freeze the function as soon as the response is sent.
+  if (Math.random() < 0.01) {
+    const now = new Date()
+    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+    await Promise.all([
+      db.delete(pairingTokens).where(lt(pairingTokens.expiresAt, now)),
+      db
+        .delete(commands)
+        .where(
+          and(
+            eq(commands.desktopId, desktopId),
+            or(eq(commands.state, 'confirmed'), eq(commands.state, 'expired')),
+            lt(commands.createdAt, weekAgo)
+          )
+        )
+    ]).catch(() => {})
+  }
 
   const pending = rows.filter((r) => r.commandId !== null)
   if (pending.length === 0) return json({ commands: [] })
