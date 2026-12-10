@@ -79,6 +79,16 @@ npm run test         # unit tests
 npm run typecheck    # TypeScript type checking
 ```
 
+## Updating an installed copy (macOS)
+
+On each machine where Focus is installed from source, run:
+
+```bash
+npm run update:mac
+```
+
+It pulls `main`, rebuilds the app for this Mac's architecture, quits Focus if it is running, replaces `/Applications/Focus.app` and reopens it. It does nothing when there are no new commits; pass `-- --force` to rebuild anyway.
+
 ## Releases
 
 Binaries for macOS (Apple Silicon + Intel) and Windows are published automatically to [GitHub Releases](https://github.com/fdias1/focus/releases) when a version tag is pushed:

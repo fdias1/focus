@@ -5,6 +5,9 @@
     "desktop",
     "server"
   ],
+  "scripts": {
+    "update:mac": "./scripts/update-mac.sh"
+  },
   "devDependencies": {
     "drizzle-orm": "^0.45.2"
   },
