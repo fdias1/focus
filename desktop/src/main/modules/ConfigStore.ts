@@ -19,7 +19,12 @@ function sanitizeWatchAreas(raw: unknown): WatchArea[] {
 }
 
 type NumericKey = 'inactivityThreshold' | 'snapshotInterval' | 'changeSensitivity' | 'alarmInterval'
-type BooleanKey = 'localNotifications' | 'remoteNotifications' | 'telegramScreenshots' | 'airplaneMode'
+type BooleanKey =
+  | 'localNotifications'
+  | 'remoteNotifications'
+  | 'telegramScreenshots'
+  | 'airplaneMode'
+  | 'ignoreSystemBars'
 
 const NUMERIC_DEFAULTS: Record<NumericKey, number> = {
   inactivityThreshold: 30,
@@ -39,7 +44,8 @@ const BOOLEAN_DEFAULTS: Record<BooleanKey, boolean> = {
   localNotifications: true,
   remoteNotifications: false,
   telegramScreenshots: false,
-  airplaneMode: false
+  airplaneMode: false,
+  ignoreSystemBars: true
 }
 
 const NUMERIC_KEYS: NumericKey[] = [
@@ -52,7 +58,8 @@ const BOOLEAN_KEYS: BooleanKey[] = [
   'localNotifications',
   'remoteNotifications',
   'telegramScreenshots',
-  'airplaneMode'
+  'airplaneMode',
+  'ignoreSystemBars'
 ]
 
 interface StoreSchema extends Record<NumericKey, number>, Record<BooleanKey, boolean> {
@@ -87,7 +94,8 @@ export class ConfigStore {
       localNotifications: this.store.get('localNotifications'),
       remoteNotifications: this.store.get('remoteNotifications'),
       telegramScreenshots: this.store.get('telegramScreenshots'),
-      airplaneMode: this.store.get('airplaneMode')
+      airplaneMode: this.store.get('airplaneMode'),
+      ignoreSystemBars: this.store.get('ignoreSystemBars')
     }
   }
 
@@ -118,6 +126,12 @@ export class ConfigStore {
   setServerCredentials(desktopId: string, apiKey: string): void {
     this.store.set('desktopId', desktopId)
     this.store.set('apiKey', apiKey)
+  }
+
+  // Wipes everything, server credentials included, so the next launch behaves
+  // like a first run (new desktop registration, default settings).
+  reset(): void {
+    this.store.clear()
   }
 
   private clamp(key: NumericKey, value: number): number {

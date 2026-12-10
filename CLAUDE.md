@@ -53,6 +53,7 @@ All time values are stored internally in **seconds**.
   watchAreas:          WatchArea[] // empty = monitor every display fully
   localNotifications:  boolean     // default: true  — OS sound alarm
   remoteNotifications: boolean     // default: false — alerts to paired Telegram chats
+  ignoreSystemBars:    boolean     // default: true  — skip menu bar / Dock / taskbar (bounds − workArea)
 }
 ```
 

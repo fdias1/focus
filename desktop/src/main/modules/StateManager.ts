@@ -11,7 +11,7 @@ import {
   captureScreenshots,
   encodeAnnotatedJpeg
 } from './ScreenScanner'
-import { hasSignificantChange, getTrayExclusionRegion, ChunkGrid } from './ChangeDetector'
+import { hasSignificantChange, getExclusionRegions, ChunkGrid } from './ChangeDetector'
 import { clusterBoxes, hasUncoveredBox } from './BoxClusterer'
 import { AlarmManager } from './AlarmManager'
 import { OverlayManager } from './OverlayManager'
@@ -247,7 +247,7 @@ export class StateManager extends EventEmitter {
         frame.width,
         frame.height,
         cfg.changeSensitivity,
-        getTrayExclusionRegion(frame.display),
+        getExclusionRegions(frame.display, cfg.ignoreSystemBars),
         displayWatchAreas
       )
 

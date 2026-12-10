@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeImage, screen } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, screen } from 'electron'
 import { join } from 'path'
 import { ConfigStore } from './modules/ConfigStore'
 import { StateManager } from './modules/StateManager'
@@ -92,6 +92,27 @@ app.whenReady().then(async () => {
   ipcMain.handle(IPC.PAIR_DEVICE, async () => openPairingWindow(config))
   ipcMain.handle(IPC.GET_SCREEN_PERMISSION, () => getScreenPermissionStatus())
   ipcMain.handle(IPC.OPEN_SCREEN_SETTINGS, () => requestScreenPermission())
+  ipcMain.handle(IPC.RESET_APP_DATA, async () => {
+    const options: Electron.MessageBoxOptions = {
+      type: 'warning',
+      buttons: ['Cancel', 'Reset and restart'],
+      defaultId: 0,
+      cancelId: 0,
+      message: 'Reset all Focus data?',
+      detail:
+        'Settings, watch areas and this device\'s registration will be erased. ' +
+        'Telegram will need to be paired again. Focus will restart as if it were the first launch.'
+    }
+    const { response } = configWindow
+      ? await dialog.showMessageBox(configWindow, options)
+      : await dialog.showMessageBox(options)
+    if (response !== 1) return false
+    state.shutdown()
+    config.reset()
+    app.relaunch()
+    app.exit(0)
+    return true
+  })
 
   state.on('stateChanged', (newState) => {
     tray.update(newState)

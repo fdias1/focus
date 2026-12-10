@@ -25,6 +25,7 @@ export interface AppConfig {
   remoteNotifications: boolean // alerts to paired Telegram chats, default false
   telegramScreenshots: boolean // attach a screenshot to Telegram alerts, default false
   airplaneMode: boolean        // disables remote command poller, default false
+  ignoreSystemBars: boolean    // skip menu bar / Dock / taskbar in change detection, default true
 }
 
 export const IPC = {
@@ -40,7 +41,8 @@ export const IPC = {
   GET_SCREEN_PERMISSION: 'focus:get-screen-permission',
   OPEN_SCREEN_SETTINGS: 'focus:open-screen-settings',
   SCREEN_PERMISSION_DENIED: 'focus:screen-permission-denied',
-  GET_DISPLAYS: 'focus:get-displays'
+  GET_DISPLAYS: 'focus:get-displays',
+  RESET_APP_DATA: 'focus:reset-app-data'
 } as const
 
 export interface PairResult {

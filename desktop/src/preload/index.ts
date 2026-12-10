@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('focusApp', {
     ipcRenderer.invoke(IPC.GET_SCREEN_PERMISSION),
   openScreenSettings: (): Promise<void> =>
     ipcRenderer.invoke(IPC.OPEN_SCREEN_SETTINGS),
+  resetAppData: (): Promise<boolean> =>
+    ipcRenderer.invoke(IPC.RESET_APP_DATA),
   onStateChanged: (cb: (state: AppState) => void) => {
     ipcRenderer.on(IPC.STATE_CHANGED, (_event, state) => cb(state))
     return () => ipcRenderer.removeAllListeners(IPC.STATE_CHANGED)

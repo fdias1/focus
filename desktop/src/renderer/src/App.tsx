@@ -37,6 +37,7 @@ declare global {
       pairDevice: () => Promise<PairResult>
       getScreenPermission: () => Promise<'granted' | 'denied' | 'not-determined'>
       openScreenSettings: () => Promise<void>
+      resetAppData: () => Promise<boolean>
       onScreenPermissionDenied: (cb: () => void) => () => void
       onStateChanged: (cb: (state: AppState) => void) => () => void
     }
@@ -54,7 +55,8 @@ export default function App() {
     localNotifications: true,
     remoteNotifications: false,
     telegramScreenshots: false,
-    airplaneMode: false
+    airplaneMode: false,
+    ignoreSystemBars: true
   })
   const [displays, setDisplays] = useState<DisplayInfo[]>([])
   const [selecting, setSelecting] = useState(false)
@@ -242,6 +244,12 @@ export default function App() {
         {/* Watch areas */}
         <div style={styles.sectionHeader}>Monitoring</div>
 
+        <Toggle
+          label="Ignore system bars (menu bar, Dock, taskbar)"
+          checked={config.ignoreSystemBars}
+          onChange={(v) => updateConfig({ ignoreSystemBars: v })}
+        />
+
         {sortedAreas.length > 0 && (
           <div style={styles.watchAreaList}>
             {sortedAreas.map((wa) => (
@@ -285,6 +293,10 @@ export default function App() {
           )}
         </div>
       </div>
+
+      <button style={styles.resetBtn} onClick={() => window.focusApp.resetAppData()}>
+        Reset all data
+      </button>
 
       {desktopId && (
         <p style={styles.deviceId}>Device ID: {desktopId.slice(0, 8).toUpperCase()}</p>
@@ -518,8 +530,20 @@ const styles: Record<string, React.CSSProperties> = {
     margin: '-8px 0 0',
     lineHeight: '1.4'
   },
+  resetBtn: {
+    display: 'block',
+    margin: '24px auto 0',
+    fontSize: '12px',
+    fontWeight: 500,
+    padding: '5px 12px',
+    borderRadius: '6px',
+    border: '1px solid #fca5a5',
+    background: '#fff5f5',
+    color: '#ef4444',
+    cursor: 'pointer'
+  },
   deviceId: {
-    marginTop: '20px',
+    marginTop: '12px',
     fontSize: '11px',
     color: '#d1d5db',
     textAlign: 'center',

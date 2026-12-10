@@ -1,4 +1,3 @@
-import { screen, Display } from 'electron'
 import { Region } from '../../shared/ipc-types'
 
 export type { Region }
@@ -17,25 +16,67 @@ export interface ChangeResult {
   grid: ChunkGrid | null
 }
 
-// Returns the tray/taskbar region to exclude from diff comparisons, in physical
-// pixel coordinates of the given display's captured frame.
-export function getTrayExclusionRegion(display: Display): Region {
-  const sf = display.scaleFactor
-  const fw = Math.round(display.bounds.width * sf)   // physical frame width
-  const fh = Math.round(display.bounds.height * sf)  // physical frame height
+export interface DisplayGeometry {
+  bounds: Region
+  workArea: Region
+  scaleFactor: number
+}
 
-  if (process.platform === 'darwin') {
-    // macOS menu bar: top strip, right half (contains clock/status items).
-    return { x: Math.floor(fw / 2), y: 0, width: Math.ceil(fw / 2), height: Math.round(24 * sf) }
+interface BarStrip {
+  region: Region
+  horizontal: boolean
+}
+
+// The OS reports bars (menu bar, Dock, taskbar) as the gap between bounds and
+// workArea. Reading it per capture means hidden/auto-hide bars produce no strip,
+// so nothing is excluded when they are not on screen.
+function systemBarStrips(d: DisplayGeometry): BarStrip[] {
+  const sf = d.scaleFactor
+  const fw = Math.round(d.bounds.width * sf)
+  const fh = Math.round(d.bounds.height * sf)
+  const top = Math.round((d.workArea.y - d.bounds.y) * sf)
+  const left = Math.round((d.workArea.x - d.bounds.x) * sf)
+  const bottom = fh - top - Math.round(d.workArea.height * sf)
+  const right = fw - left - Math.round(d.workArea.width * sf)
+
+  const strips: BarStrip[] = [
+    { region: { x: 0, y: 0, width: fw, height: top }, horizontal: true },
+    { region: { x: 0, y: fh - bottom, width: fw, height: bottom }, horizontal: true },
+    { region: { x: 0, y: 0, width: left, height: fh }, horizontal: false },
+    { region: { x: fw - right, y: 0, width: right, height: fh }, horizontal: false }
+  ]
+  return strips.filter((s) => s.region.width > 0 && s.region.height > 0)
+}
+
+// Regions to ignore in diff comparisons, in physical pixels of the display's frame.
+// With ignoreSystemBars off, only the clock / status-icon end of each bar is
+// excluded so the Focus tray icon and the clock never trigger an alarm.
+export function getExclusionRegions(
+  display: DisplayGeometry,
+  ignoreSystemBars: boolean,
+  platform: NodeJS.Platform = process.platform
+): Region[] {
+  const strips = systemBarStrips(display)
+  if (ignoreSystemBars) return strips.map((s) => s.region)
+
+  if (platform === 'darwin') {
+    const menuBar = strips.find((s) => s.horizontal && s.region.y === 0)
+    if (!menuBar) return []
+    const r = menuBar.region
+    const half = Math.floor(r.width / 2)
+    return [{ x: half, y: 0, width: r.width - half, height: r.height }]
   }
 
-  // Windows taskbar: bottom strip, primary display only.
-  if (display.id === screen.getPrimaryDisplay().id) {
-    const taskbarH = Math.round(40 * sf)
-    return { x: 0, y: fh - taskbarH, width: fw, height: taskbarH }
-  }
-
-  return { x: 0, y: 0, width: 0, height: 0 } // no exclusion on secondary Windows displays
+  // Windows keeps the notification area and clock at the right (horizontal
+  // taskbar) or bottom (vertical taskbar) end.
+  return strips.map(({ region: r, horizontal }) => {
+    if (horizontal) {
+      const half = Math.floor(r.width / 2)
+      return { x: r.x + half, y: r.y, width: r.width - half, height: r.height }
+    }
+    const half = Math.floor(r.height / 2)
+    return { x: r.x, y: r.y + half, width: r.width, height: r.height - half }
+  })
 }
 
 function pixelInRegion(px: number, py: number, r: Region): boolean {
@@ -48,7 +89,7 @@ function rectsIntersect(ax: number, ay: number, aw: number, ah: number, r: Regio
 
 // Divides the frame into a 100×100 grid of equal chunks.
 // A chunk is "active" if at least one of its pixels changed beyond the tolerance
-// (and passes watch-area / tray-exclusion filters).
+// (and passes watch-area / exclusion filters).
 // sensitivityPct: alarm fires when (active chunks / relevant chunks) * 100 >= this value.
 export function hasSignificantChange(
   prev: Buffer,
@@ -56,7 +97,7 @@ export function hasSignificantChange(
   width: number,
   height: number,
   sensitivityPct: number,
-  trayRegion: Region,
+  excluded: Region[],
   watchAreas: Region[] = []
 ): ChangeResult {
   const bytesPerPixel = 4   // BGRA
@@ -81,8 +122,7 @@ export function hasSignificantChange(
       // Skip chunk entirely if it falls outside watch areas (when configured).
       if (watchAreas.length > 0 && !watchAreas.some((wa) => rectsIntersect(x0, y0, cw, ch, wa))) continue
 
-      // Skip chunk entirely if it is fully inside the tray exclusion region.
-      if (trayRegion.width > 0 && rectsIntersect(x0, y0, cw, ch, trayRegion)) continue
+      if (excluded.some((r) => rectsIntersect(x0, y0, cw, ch, r))) continue
 
       relevantChunks++
 
@@ -90,7 +130,6 @@ export function hasSignificantChange(
       outer: for (let y = y0; y < y1; y++) {
         for (let x = x0; x < x1; x++) {
           if (watchAreas.length > 0 && !watchAreas.some((wa) => pixelInRegion(x, y, wa))) continue
-          if (trayRegion.width > 0 && pixelInRegion(x, y, trayRegion)) continue
 
           const i = (y * width + x) * bytesPerPixel
           if (
