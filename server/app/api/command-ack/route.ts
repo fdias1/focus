@@ -9,7 +9,7 @@ const Body = z.object({
   desktopId: z.string().uuid(),
   apiKey: z.string().min(1),
   commandIds: z.array(z.string().uuid()).min(1),
-  // One JPEG per display, captured after the command took effect.
+  // One image (PNG, or JPEG fallback) per display, captured after the command took effect.
   imagesBase64: z.array(z.string()).max(8).optional()
 })
 

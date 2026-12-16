@@ -9,7 +9,7 @@ import {
   Frame,
   getScreenPermissionStatus,
   captureScreenshots,
-  encodeAnnotatedJpeg
+  encodeAnnotatedImage
 } from './ScreenScanner'
 import { hasSignificantChange, getExclusionRegions, ChunkGrid } from './ChangeDetector'
 import { clusterBoxes, hasUncoveredBox } from './BoxClusterer'
@@ -258,7 +258,7 @@ export class StateManager extends EventEmitter {
         if (this._current !== 'alarm') {
           // First change → trigger alarm and send the initial notification.
           if (cfg.remoteNotifications) {
-            const image = cfg.telegramScreenshots ? encodeAnnotatedJpeg(frame, boxes) : undefined
+            const image = cfg.telegramScreenshots ? encodeAnnotatedImage(frame, boxes) : undefined
             this.remote.notify(image)
             this.lastNotifiedBoxes.set(frame.display.id, boxes)
             this.lastRemoteNotifyAt.set(frame.display.id, Date.now())
@@ -280,7 +280,7 @@ export class StateManager extends EventEmitter {
           // Already in ALARM: only re-notify when a box appeared or grew AND we're
           // outside the alarm-interval window. Rate-limited to avoid spamming
           // Telegram on rapidly-changing screens.
-          this.remote.notify(encodeAnnotatedJpeg(frame, boxes))
+          this.remote.notify(encodeAnnotatedImage(frame, boxes))
           this.lastNotifiedBoxes.set(frame.display.id, boxes)
           this.lastRemoteNotifyAt.set(frame.display.id, Date.now())
         }

@@ -82,6 +82,10 @@ export async function expireStaleCommands(extra?: SQL): Promise<void> {
   )
 }
 
+function imageMime(b: Buffer): 'image/png' | 'image/jpeg' {
+  return b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : 'image/png'
+}
+
 export async function replyConfirmed(rows: CommandRow[], images: Buffer[]): Promise<void> {
   if (rows.length === 0) return
   const labels = await labelsFor(rows)
@@ -96,7 +100,7 @@ export async function replyConfirmed(rows: CommandRow[], images: Buffer[]): Prom
       }
       // One photo per display; caption only on the first so the chat reads as a single reply.
       for (let i = 0; i < images.length; i++) {
-        await sendTelegramPhoto(c.chatId, images[i], i === 0 ? text : '', { mime: 'image/jpeg' })
+        await sendTelegramPhoto(c.chatId, images[i], i === 0 ? text : '', { mime: imageMime(images[i]) })
       }
     })
   )

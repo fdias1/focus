@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events'
 import { desktopCapturer, screen, systemPreferences, shell, nativeImage, Display, NativeImage } from 'electron'
 import { Region } from '../../shared/ipc-types'
-import { annotateBitmap } from './FrameAnnotator'
+import { annotateBitmap, FRAME_BORDER_PX } from './FrameAnnotator'
 
 export interface Frame {
   data: Buffer
@@ -35,48 +35,68 @@ export async function requestScreenPermission(): Promise<'granted' | 'denied' | 
   return getScreenPermissionStatus()
 }
 
-const SCREENSHOT_MAX_WIDTH = 1600
-const SCREENSHOT_JPEG_QUALITY = 70
+// Vercel rejects request bodies over 4.5 MB and base64 inflates by 4/3, so
+// the raw images of one request must stay under ~3.2 MB in total.
+const REQUEST_IMAGE_BUDGET = 3_000_000
+const JPEG_QUALITIES = [90, 80, 70, 60]
+const DOWNSCALE_STEP = 0.75
+// The annotation border is sized for a ~1600 px wide image viewed on a phone.
+const BORDER_REFERENCE_WIDTH = 1600
 
-// Downscaled JPEGs keep the request well under Vercel's 4.5 MB body limit
-// even with several displays. Empty when screen capture is not permitted.
+function physicalMaxSize(): { width: number; height: number } {
+  const displays = screen.getAllDisplays()
+  return {
+    width: Math.max(...displays.map((d) => Math.round(d.bounds.width * d.scaleFactor))),
+    height: Math.max(...displays.map((d) => Math.round(d.bounds.height * d.scaleFactor)))
+  }
+}
+
+// Native-resolution PNG, as the app sent before December. Only a PNG that would
+// break the request limit falls back to JPEG, so the alert is never dropped.
+function encodeForUpload(image: NativeImage, maxBytes: number): Buffer {
+  const png = image.toPNG()
+  if (png.length <= maxBytes) return png
+  let current = image
+  for (;;) {
+    let jpeg: Buffer = Buffer.alloc(0)
+    for (const q of JPEG_QUALITIES) {
+      jpeg = current.toJPEG(q)
+      if (jpeg.length <= maxBytes) return jpeg
+    }
+    const { width } = current.getSize()
+    const nextW = Math.floor(width * DOWNSCALE_STEP)
+    if (nextW < 320) return jpeg
+    current = current.resize({ width: nextW, quality: 'best' })
+  }
+}
+
+// Empty when screen capture is not permitted.
 export async function captureScreenshots(): Promise<Buffer[]> {
   if (getScreenPermissionStatus() !== 'granted') return []
   try {
     const displays = screen.getAllDisplays()
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
-      thumbnailSize: { width: SCREENSHOT_MAX_WIDTH, height: SCREENSHOT_MAX_WIDTH }
+      thumbnailSize: physicalMaxSize()
     })
     const ordered = displays
       .map((d) => sources.find((s) => s.display_id === String(d.id)))
       .filter((s): s is Electron.DesktopCapturerSource => s !== undefined)
-    const list = ordered.length > 0 ? ordered : sources
-    return list
-      .filter((s) => !s.thumbnail.isEmpty())
-      .map((s) => s.thumbnail.toJPEG(SCREENSHOT_JPEG_QUALITY))
+    const list = (ordered.length > 0 ? ordered : sources).filter((s) => !s.thumbnail.isEmpty())
+    const perImage = Math.floor(REQUEST_IMAGE_BUDGET / Math.max(1, list.length))
+    return list.map((s) => encodeForUpload(s.thumbnail, perImage))
   } catch (e) {
     console.error('[ScreenScanner] screenshot failed:', e)
     return []
   }
 }
 
-// Downscales first so the annotation cost is bounded, the border keeps its
-// thickness in the image the phone displays, and the upload stays well under
-// Vercel's 4.5 MB body limit.
-export function encodeAnnotatedJpeg(frame: Frame, boxes: Region[]): Buffer {
-  const outW = Math.min(SCREENSHOT_MAX_WIDTH, frame.width)
-  const scale = outW / frame.width
-  const resized = outW === frame.width ? frame.image : frame.image.resize({ width: outW, quality: 'good' })
-  const { width, height } = resized.getSize()
-  const scaled = boxes.map((b) => ({
-    x: Math.round(b.x * scale),
-    y: Math.round(b.y * scale),
-    width: Math.round(b.width * scale),
-    height: Math.round(b.height * scale)
-  }))
-  const bitmap = annotateBitmap(resized.getBitmap(), width, height, scaled)
-  return nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(SCREENSHOT_JPEG_QUALITY)
+export function encodeAnnotatedImage(frame: Frame, boxes: Region[]): Buffer {
+  const { width, height } = frame.image.getSize()
+  const border = Math.max(FRAME_BORDER_PX, Math.round((FRAME_BORDER_PX * width) / BORDER_REFERENCE_WIDTH))
+  const bitmap = annotateBitmap(frame.image.getBitmap(), width, height, boxes, border)
+  const annotated = nativeImage.createFromBitmap(bitmap, { width, height })
+  return encodeForUpload(annotated, REQUEST_IMAGE_BUDGET)
 }
 
 export class ScreenScanner extends EventEmitter {
@@ -114,12 +134,9 @@ export class ScreenScanner extends EventEmitter {
 
       // Request at the largest display's physical resolution — each source
       // will be scaled to its natural size within this maximum.
-      const maxW = Math.max(...displays.map((d) => d.bounds.width * d.scaleFactor))
-      const maxH = Math.max(...displays.map((d) => d.bounds.height * d.scaleFactor))
-
       const sources = await desktopCapturer.getSources({
         types: ['screen'],
-        thumbnailSize: { width: maxW, height: maxH }
+        thumbnailSize: physicalMaxSize()
       })
 
       if (sources.length === 0) {

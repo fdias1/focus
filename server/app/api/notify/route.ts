@@ -22,7 +22,7 @@ export async function POST(req: Request) {
     ? Buffer.from(parsed.data.imageBase64, 'base64')
     : null
 
-  // Desktop sends annotated JPEGs; older builds sent PNGs.
+  // Desktop sends PNGs, or a JPEG when the PNG would exceed the request limit.
   const photoMime = photo && photo[0] === 0xff && photo[1] === 0xd8 ? 'image/jpeg' : 'image/png'
 
   const tgPaired = await db
